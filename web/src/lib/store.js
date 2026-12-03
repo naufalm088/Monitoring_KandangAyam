@@ -7,11 +7,18 @@ export const KEYS = {
   schedules: `${PREFIX}schedules`,
   logs: `${PREFIX}logs`,
   device: `${PREFIX}device`,
+  latencies: `${PREFIX}latencies`,
+  latencyTests: `${PREFIX}latency_tests`,
+  testSessions: `${PREFIX}test_sessions`,
+  activeSession: `${PREFIX}active_session`,
 };
 
-const MAX_HISTORY = 2000;
+const MAX_HISTORY = 5000;
 const MAX_ALERTS = 200;
 const MAX_LOGS = 300;
+const MAX_LATENCIES = 500;
+const MAX_LATENCY_TESTS = 20;
+const MAX_TEST_SESSIONS = 50;
 
 function read(key, fallback) {
   try {
@@ -58,10 +65,10 @@ export function getHistory() {
   return read(KEYS.history, []);
 }
 
-export function appendHistory(sample) {
+export function appendHistory(sample, minGapMs = 9000) {
   const list = getHistory();
   const last = list[list.length - 1];
-  if (last && sample.created_at - last.created_at < 55000) {
+  if (last && sample.created_at - last.created_at < minGapMs) {
     list[list.length - 1] = sample;
   } else {
     list.push(sample);
@@ -177,4 +184,82 @@ export function getDeviceState() {
 
 export function saveDeviceState(state) {
   return write(KEYS.device, state);
+}
+
+export function getLatencies() {
+  return read(KEYS.latencies, []);
+}
+
+export function addLatency(entry) {
+  const list = getLatencies();
+  list.unshift({
+    id: makeId(),
+    request_id: entry.request_id,
+    action: entry.action || "command",
+    latency_ms: Math.max(0, Math.round(entry.latency_ms || 0)),
+    created_at: entry.created_at || Date.now(),
+  });
+  return write(KEYS.latencies, list.slice(0, MAX_LATENCIES));
+}
+
+export function clearLatencies() {
+  return write(KEYS.latencies, []);
+}
+
+export function getLatencyTests() {
+  return read(KEYS.latencyTests, []);
+}
+
+export function addLatencyTest(test) {
+  const list = getLatencyTests();
+  list.unshift({
+    id: makeId(),
+    started_at: test.started_at,
+    finished_at: test.finished_at || Date.now(),
+    sent: test.sent || 0,
+    acked: test.acked || 0,
+    lost: test.lost || 0,
+    min: test.min ?? null,
+    avg: test.avg ?? null,
+    max: test.max ?? null,
+    p95: test.p95 ?? null,
+  });
+  return write(KEYS.latencyTests, list.slice(0, MAX_LATENCY_TESTS));
+}
+
+export function clearLatencyTests() {
+  return write(KEYS.latencyTests, []);
+}
+
+export function getTestSessions() {
+  return read(KEYS.testSessions, []);
+}
+
+export function addTestSession(session) {
+  const list = getTestSessions();
+  list.unshift(session);
+  return write(KEYS.testSessions, list.slice(0, MAX_TEST_SESSIONS));
+}
+
+export function deleteTestSession(id) {
+  return write(
+    KEYS.testSessions,
+    getTestSessions().filter((s) => s.id !== id),
+  );
+}
+
+export function clearTestSessions() {
+  return write(KEYS.testSessions, []);
+}
+
+export function getActiveSession() {
+  return read(KEYS.activeSession, null);
+}
+
+export function saveActiveSession(session) {
+  return write(KEYS.activeSession, session);
+}
+
+export function clearActiveSession() {
+  return write(KEYS.activeSession, null);
 }

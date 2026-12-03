@@ -1,5 +1,15 @@
 import { useState } from "react";
 import { useCoop } from "../context/useCoop";
+import { useToast } from "../components/toastContext";
+import ExportButtons from "../components/ExportButtons";
+import Icon from "../components/Icon";
+import {
+  SCHEDULE_HEADERS,
+  downloadCsv,
+  downloadPdf,
+  makeFilename,
+  scheduleRows,
+} from "../lib/export";
 
 const empty = {
   title: "",
@@ -11,14 +21,71 @@ const empty = {
 };
 
 export default function Jadwal() {
-  const { schedules, addSchedule, updateSchedule, deleteSchedule } = useCoop();
+  const {
+    schedules,
+    device,
+    addSchedule,
+    updateSchedule,
+    deleteSchedule,
+  } = useCoop();
+  const { toast } = useToast();
   const [form, setForm] = useState(empty);
 
-  function submit(e) {
-    e.preventDefault();
-    if (!form.title.trim()) return;
+  function submit(event) {
+    event.preventDefault();
+    if (!form.title.trim()) {
+      toast("Judul jadwal wajib diisi.", "error");
+      return;
+    }
     addSchedule(form);
     setForm(empty);
+    toast("Jadwal berhasil disimpan.", "success");
+  }
+
+  function toggle(item) {
+    updateSchedule(item.id, { enabled: !item.enabled });
+    toast(
+      item.enabled ? "Jadwal dinonaktifkan." : "Jadwal diaktifkan.",
+      "success",
+    );
+  }
+
+  function remove(item) {
+    if (!window.confirm(`Hapus jadwal "${item.title}"?`)) return;
+    deleteSchedule(item.id);
+    toast("Jadwal berhasil dihapus.", "success");
+  }
+
+  function exportCsv() {
+    if (!schedules.length) return false;
+    return downloadCsv({
+      filename: makeFilename("jadwal", "csv", device?.device_id),
+      headers: SCHEDULE_HEADERS,
+      rows: scheduleRows(schedules),
+    });
+  }
+
+  async function exportPdf() {
+    if (!schedules.length) return false;
+    return downloadPdf({
+      filename: makeFilename("jadwal", "pdf", device?.device_id),
+      title: "Laporan Jadwal Kandang Ayam",
+      subtitle: `${device?.device_id || "kandang-01"} - dibuat ${new Date().toLocaleString("id-ID")}`,
+      summary: [
+        ["Total jadwal", String(schedules.length)],
+        [
+          "Jadwal aktif",
+          String(schedules.filter((item) => item.enabled).length),
+        ],
+      ],
+      sections: [
+        {
+          title: "Daftar Jadwal",
+          headers: SCHEDULE_HEADERS,
+          rows: scheduleRows(schedules),
+        },
+      ],
+    });
   }
 
   return (
@@ -30,6 +97,13 @@ export default function Jadwal() {
           Jadwal disimpan di browser ini. Reminder muncul saat web sedang
           dibuka dan waktunya tiba.
         </p>
+        <div className="actions">
+          <ExportButtons
+            onCsv={exportCsv}
+            onPdf={exportPdf}
+            disabled={schedules.length === 0}
+          />
+        </div>
       </section>
 
       <section className="grid2">
@@ -39,7 +113,9 @@ export default function Jadwal() {
             Judul
             <input
               value={form.title}
-              onChange={(e) => setForm({ ...form, title: e.target.value })}
+              onChange={(event) =>
+                setForm({ ...form, title: event.target.value })
+              }
               placeholder="Contoh: Pakan pagi"
             />
           </label>
@@ -47,7 +123,9 @@ export default function Jadwal() {
             Tipe
             <select
               value={form.type}
-              onChange={(e) => setForm({ ...form, type: e.target.value })}
+              onChange={(event) =>
+                setForm({ ...form, type: event.target.value })
+              }
             >
               <option value="pakan">Pakan</option>
               <option value="minum">Minum</option>
@@ -62,19 +140,24 @@ export default function Jadwal() {
             <input
               type="time"
               value={form.time}
-              onChange={(e) => setForm({ ...form, time: e.target.value })}
+              onChange={(event) =>
+                setForm({ ...form, time: event.target.value })
+              }
             />
           </label>
           <label className="field">
             Catatan
             <input
               value={form.notes}
-              onChange={(e) => setForm({ ...form, notes: e.target.value })}
+              onChange={(event) =>
+                setForm({ ...form, notes: event.target.value })
+              }
               placeholder="Opsional"
             />
           </label>
           <div className="actions">
             <button className="btn primary" type="submit">
+              <Icon name="check" size={16} />
               Simpan Jadwal
             </button>
           </div>
@@ -102,28 +185,31 @@ export default function Jadwal() {
       <section className="card">
         <p className="label">Daftar Jadwal</p>
         <div className="list">
-          {schedules.map((it) => (
-            <div key={it.id} className="list-item">
+          {schedules.map((item) => (
+            <div key={item.id} className="list-item">
               <div>
-                <strong>{it.title}</strong>
+                <strong>{item.title}</strong>
                 <p className="muted small">
-                  {it.type} • {it.time} • {it.enabled ? "Aktif" : "Nonaktif"}
+                  {item.type} - {item.time} -{" "}
+                  {item.enabled ? "Aktif" : "Nonaktif"}
                 </p>
-                {it.notes && <p className="muted small">{it.notes}</p>}
+                {item.notes && <p className="muted small">{item.notes}</p>}
               </div>
-              <div className="actions">
+              <div className="actions" style={{ marginTop: 0 }}>
                 <button
+                  type="button"
                   className="btn"
-                  onClick={() =>
-                    updateSchedule(it.id, { enabled: !it.enabled })
-                  }
+                  onClick={() => toggle(item)}
                 >
-                  {it.enabled ? "Nonaktifkan" : "Aktifkan"}
+                  <Icon name={item.enabled ? "stop" : "play"} size={15} />
+                  {item.enabled ? "Nonaktifkan" : "Aktifkan"}
                 </button>
                 <button
+                  type="button"
                   className="btn off"
-                  onClick={() => deleteSchedule(it.id)}
+                  onClick={() => remove(item)}
                 >
+                  <Icon name="trash" size={15} />
                   Hapus
                 </button>
               </div>

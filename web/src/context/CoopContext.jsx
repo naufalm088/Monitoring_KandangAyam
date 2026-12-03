@@ -1,8 +1,39 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import mqtt from "mqtt";
-import { DEVICE_ID, MQTT_URL, TOPIC_BASE, TOPICS } from "../lib/config";
+import {
+  COMMAND_ACK_TIMEOUT_MS,
+  DEVICE_ID,
+  HISTORY_INTERVAL_MS,
+  MQTT_URL,
+  REFRESH_TIMEOUT_MS,
+  TOPIC_BASE,
+  TOPICS,
+} from "../lib/config";
+import { buildReport, stats as valueStats } from "../lib/metrics";
 import * as store from "../lib/store";
 import { CoopContext } from "./coopContextStore";
+
+function latencyTestView(test) {
+  return {
+    running: test.running,
+    sent: test.sent,
+    acked: test.acked,
+    lost: Math.max(0, test.sent - test.acked),
+    latencies: [...test.latencies],
+    startedAt: test.startedAt,
+    count: test.count,
+  };
+}
+
+function actionFromPayload(payload) {
+  if (payload.request === "status") return "refresh";
+  if (payload.mode) return `mode:${payload.mode}`;
+  if (payload.fan) return `fan:${payload.fan}`;
+  if (payload.tempOn !== undefined || payload.tempOff !== undefined) {
+    return "threshold";
+  }
+  return "command";
+}
 
 const EMPTY_DEVICE = {
   device_id: DEVICE_ID,
@@ -30,6 +61,21 @@ export function CoopProvider({ children }) {
   const [logs, setLogs] = useState(() => store.getLogs());
   const [schedules, setSchedules] = useState(() => store.getSchedules());
   const [settings, setSettings] = useState(() => store.getSettings());
+  const [latencies, setLatencies] = useState(() => store.getLatencies());
+  const [latencyTests, setLatencyTests] = useState(() =>
+    store.getLatencyTests(),
+  );
+  const [latencyTest, setLatencyTest] = useState(null);
+  const [testSessions, setTestSessions] = useState(() =>
+    store.getTestSessions(),
+  );
+  const [activeSession, setActiveSession] = useState(() =>
+    store.getActiveSession(),
+  );
+  const [refreshPending, setRefreshPending] = useState(false);
+  const [lastRefreshAt, setLastRefreshAt] = useState(
+    () => store.getDeviceState()?.last_seen || null,
+  );
 
   const settingsRef = useRef(settings);
   const simulationRef = useRef(!!settings.simulation);
@@ -38,6 +84,12 @@ export function CoopProvider({ children }) {
   const wasOnlineRef = useRef(!!device.online);
   const lastHistoryRef = useRef(0);
   const alertCooldownRef = useRef({});
+  const pendingCommandsRef = useRef(new Map());
+  const pendingRefreshRef = useRef(null);
+  const refreshResolveRef = useRef(null);
+  const refreshTimerRef = useRef(null);
+  const latencyTestRef = useRef(null);
+  const latencyTestTimersRef = useRef([]);
 
   useEffect(() => {
     settingsRef.current = settings;
@@ -52,6 +104,58 @@ export function CoopProvider({ children }) {
     deviceRef.current = device;
   }, [device]);
 
+  useEffect(
+    () => () => {
+      clearTimeout(refreshTimerRef.current);
+      latencyTestTimersRef.current.forEach(clearTimeout);
+    },
+    [],
+  );
+
+  const finishRefresh = useCallback((ok, message = "") => {
+    const resolve = refreshResolveRef.current;
+    refreshResolveRef.current = null;
+    pendingRefreshRef.current = null;
+    clearTimeout(refreshTimerRef.current);
+    refreshTimerRef.current = null;
+    setRefreshPending(false);
+    if (resolve) {
+      resolve(ok ? { ok: true } : { ok: false, message });
+    }
+  }, []);
+
+  const handleCommandAck = useCallback(
+    (requestId, now) => {
+      if (!requestId) return;
+      const pending = pendingCommandsRef.current.get(requestId);
+      if (pending) {
+        const latencyMs = Math.max(
+          0,
+          Math.round(performance.now() - pending.sentAt),
+        );
+        pendingCommandsRef.current.delete(requestId);
+        setLatencies(
+          store.addLatency({
+            request_id: requestId,
+            action: pending.action,
+            latency_ms: latencyMs,
+            created_at: now,
+          }),
+        );
+        const test = latencyTestRef.current;
+        if (test?.running && test.sentIds.has(requestId)) {
+          test.acked += 1;
+          test.latencies.push(latencyMs);
+          setLatencyTest(latencyTestView(test));
+        }
+      }
+      if (pendingRefreshRef.current === requestId) {
+        finishRefresh(true);
+      }
+    },
+    [finishRefresh],
+  );
+
   const pushAlert = useCallback((type, message, value = null) => {
     if (!settingsRef.current.alertsEnabled) return;
     const now = Date.now();
@@ -65,6 +169,8 @@ export function CoopProvider({ children }) {
   const applyTelemetry = useCallback(
     (payload) => {
       const now = Date.now();
+      setLastRefreshAt(now);
+      handleCommandAck(payload.requestId, now);
       const next = {
         device_id: payload.deviceId || DEVICE_ID,
         temperature:
@@ -94,17 +200,22 @@ export function CoopProvider({ children }) {
       setDevice(next);
       store.saveDeviceState(next);
 
-      if (now - lastHistoryRef.current >= 60000) {
+      if (now - lastHistoryRef.current >= HISTORY_INTERVAL_MS) {
         lastHistoryRef.current = now;
         setHistory(
-          store.appendHistory({
-            id: now,
-            created_at: now,
-            temperature: next.temperature,
-            humidity: next.humidity,
-            fanOn: next.fanOn,
-            autoMode: next.autoMode,
-          }),
+          store.appendHistory(
+            {
+              id: now,
+              created_at: now,
+              temperature: next.temperature,
+              humidity: next.humidity,
+              fanOn: next.fanOn,
+              autoMode: next.autoMode,
+              sensorOk: next.sensorOk,
+              rssi: next.rssi,
+            },
+            HISTORY_INTERVAL_MS - 1000,
+          ),
         );
       }
 
@@ -134,13 +245,15 @@ export function CoopProvider({ children }) {
         );
       }
     },
-    [pushAlert],
+    [pushAlert, handleCommandAck],
   );
 
   const applyStatus = useCallback(
     (payload) => {
       const now = Date.now();
       const online = payload.online !== false;
+      handleCommandAck(payload.requestId, now);
+      if (online) setLastRefreshAt(now);
 
       setDevice((prev) => {
         const base = prev || EMPTY_DEVICE;
@@ -176,7 +289,7 @@ export function CoopProvider({ children }) {
       }
       wasOnlineRef.current = online;
     },
-    [pushAlert],
+    [pushAlert, handleCommandAck],
   );
 
   useEffect(() => {
@@ -266,62 +379,79 @@ export function CoopProvider({ children }) {
     return () => clearInterval(timer);
   }, [pushAlert]);
 
+  const runSimulationTick = useCallback(() => {
+    const now = Date.now();
+    const temp = +(
+      31 +
+      Math.sin(now / 60000) * 4 +
+      (Math.random() - 0.5)
+    ).toFixed(1);
+    const hum = +(
+      68 +
+      Math.sin(now / 90000) * 9 +
+      (Math.random() - 0.5) * 2
+    ).toFixed(1);
+
+    applyTelemetry({
+      deviceId: DEVICE_ID,
+      temperature: temp,
+      humidity: hum,
+      fanOn: temp >= settingsRef.current.tempOn,
+      autoMode: true,
+      sensorOk: true,
+      tempOn: settingsRef.current.tempOn,
+      tempOff: settingsRef.current.tempOff,
+      ip: "127.0.0.1 (simulasi)",
+      rssi: -55,
+    });
+  }, [applyTelemetry]);
+
   useEffect(() => {
-    if (!settings.simulation) return;
-
-    const tick = () => {
-      const now = Date.now();
-      const temp = +(
-        31 +
-        Math.sin(now / 60000) * 4 +
-        (Math.random() - 0.5)
-      ).toFixed(1);
-      const hum = +(
-        68 +
-        Math.sin(now / 90000) * 9 +
-        (Math.random() - 0.5) * 2
-      ).toFixed(1);
-
-      applyTelemetry({
-        deviceId: DEVICE_ID,
-        temperature: temp,
-        humidity: hum,
-        fanOn: temp >= settingsRef.current.tempOn,
-        autoMode: true,
-        sensorOk: true,
-        tempOn: settingsRef.current.tempOn,
-        tempOff: settingsRef.current.tempOff,
-        ip: "127.0.0.1 (simulasi)",
-        rssi: -55,
-      });
-    };
-
-    tick();
-    const timer = setInterval(tick, 5000);
+    if (!settings.simulation) return undefined;
+    runSimulationTick();
+    const timer = setInterval(runSimulationTick, 5000);
     return () => clearInterval(timer);
-  }, [settings.simulation, applyTelemetry]);
+  }, [settings.simulation, runSimulationTick]);
 
-  const publish = useCallback((payload) => {
+  const publish = useCallback((payload, options = {}) => {
     const client = clientRef.current;
     if (!client || !client.connected) {
-      setLogs(store.addLog("command_failed", payload, "web"));
-      return false;
+      if (options.log !== false) {
+        setLogs(store.addLog("command_failed", payload, "web"));
+      }
+      return null;
     }
+
+    const now = Date.now();
+    const nowPerf = performance.now();
+    for (const [id, pending] of pendingCommandsRef.current) {
+      if (nowPerf - pending.sentAt > COMMAND_ACK_TIMEOUT_MS) {
+        pendingCommandsRef.current.delete(id);
+      }
+    }
+
+    const requestId = `${now}-${Math.random().toString(36).slice(2, 7)}`;
     const cmd = {
       ...payload,
-      requestId: String(Date.now()),
+      requestId,
       source: "web",
-      ts: Date.now(),
+      ts: now,
     };
+    pendingCommandsRef.current.set(requestId, {
+      sentAt: nowPerf,
+      action: options.action || actionFromPayload(payload),
+    });
     client.publish(TOPICS.command, JSON.stringify(cmd), { qos: 1 });
-    setLogs(store.addLog("command_sent", cmd, "web"));
-    return true;
+    if (options.log !== false) {
+      setLogs(store.addLog("command_sent", cmd, "web"));
+    }
+    return requestId;
   }, []);
 
   const sendCommand = useCallback(
     (payload) => {
-      const ok = publish(payload);
-      if (ok) {
+      const requestId = publish(payload);
+      if (requestId) {
         setDevice((prev) => ({
           ...prev,
           autoMode: payload.mode
@@ -330,10 +460,229 @@ export function CoopProvider({ children }) {
           fanOn: payload.fan ? payload.fan === "on" : prev.fanOn,
         }));
       }
-      return ok;
+      return !!requestId;
     },
     [publish],
   );
+
+  const requestRefresh = useCallback(() => {
+    if (simulationRef.current) {
+      runSimulationTick();
+      setLastRefreshAt(Date.now());
+      return Promise.resolve({ ok: true, simulated: true });
+    }
+    if (refreshResolveRef.current) {
+      return Promise.resolve({
+        ok: false,
+        message: "Refresh sedang berjalan.",
+      });
+    }
+    const client = clientRef.current;
+    if (!client || !client.connected) {
+      return Promise.resolve({
+        ok: false,
+        message: "MQTT belum terhubung.",
+      });
+    }
+    const requestId = publish(
+      { request: "status" },
+      { log: false, action: "refresh" },
+    );
+    if (!requestId) {
+      return Promise.resolve({
+        ok: false,
+        message: "Gagal mengirim permintaan refresh.",
+      });
+    }
+    pendingRefreshRef.current = requestId;
+    setRefreshPending(true);
+    return new Promise((resolve) => {
+      refreshResolveRef.current = resolve;
+      clearTimeout(refreshTimerRef.current);
+      refreshTimerRef.current = setTimeout(() => {
+        if (pendingRefreshRef.current === requestId) {
+          finishRefresh(false, "ESP32 tidak merespons dalam 5 detik.");
+        }
+      }, REFRESH_TIMEOUT_MS);
+    });
+  }, [publish, runSimulationTick, finishRefresh]);
+
+  const runLatencyTest = useCallback(
+    (count = 5, gapMs = 700) => {
+      if (simulationRef.current) {
+        return {
+          ok: false,
+          message: "Matikan mode simulasi untuk tes latensi perangkat.",
+        };
+      }
+      if (latencyTestRef.current?.running) {
+        return { ok: false, message: "Tes latensi sedang berjalan." };
+      }
+      const client = clientRef.current;
+      if (!client || !client.connected) {
+        return { ok: false, message: "MQTT belum terhubung." };
+      }
+
+      const test = {
+        running: true,
+        sent: 0,
+        acked: 0,
+        latencies: [],
+        sentIds: new Set(),
+        startedAt: Date.now(),
+        count,
+      };
+      latencyTestRef.current = test;
+      setLatencyTest(latencyTestView(test));
+      latencyTestTimersRef.current = [];
+
+      for (let index = 0; index < count; index += 1) {
+        const timer = setTimeout(() => {
+          const current = latencyTestRef.current;
+          if (!current?.running) return;
+          const requestId = publish(
+            { request: "status" },
+            { log: false, action: "latency-test" },
+          );
+          if (requestId) {
+            current.sent += 1;
+            current.sentIds.add(requestId);
+            setLatencyTest(latencyTestView(current));
+          }
+        }, index * gapMs);
+        latencyTestTimersRef.current.push(timer);
+      }
+
+      const finishTimer = setTimeout(() => {
+        const current = latencyTestRef.current;
+        if (!current?.running) return;
+        current.running = false;
+        const finishedAt = Date.now();
+        const latency = valueStats(current.latencies);
+        const record = {
+          started_at: current.startedAt,
+          finished_at: finishedAt,
+          sent: current.sent,
+          acked: current.acked,
+          lost: Math.max(0, current.sent - current.acked),
+          min: latency.min,
+          avg: latency.avg,
+          max: latency.max,
+          p95: latency.p95,
+        };
+        setLatencyTests(store.addLatencyTest(record));
+        setLatencyTest({
+          ...latencyTestView(current),
+          running: false,
+          ...record,
+        });
+        latencyTestRef.current = null;
+        latencyTestTimersRef.current = [];
+      }, count * gapMs + 5000);
+      latencyTestTimersRef.current.push(finishTimer);
+
+      return { ok: true };
+    },
+    [publish],
+  );
+
+  const clearLatencies = useCallback(() => {
+    const list = store.clearLatencies();
+    setLatencies(list);
+    return list;
+  }, []);
+
+  const clearLatencyTests = useCallback(() => {
+    const list = store.clearLatencyTests();
+    setLatencyTests(list);
+    return list;
+  }, []);
+
+  const startTestSession = useCallback((data = {}) => {
+    if (store.getActiveSession()) {
+      return { ok: false, message: "Sesi pengujian sudah berjalan." };
+    }
+    const now = Date.now();
+    const session = {
+      id: `${now}-${Math.random().toString(36).slice(2, 7)}`,
+      name:
+        String(data.name || "").trim() ||
+        `Sesi ${new Date(now).toLocaleString("id-ID")}`,
+      notes: String(data.notes || "").trim(),
+      started_at: now,
+      started_device: deviceRef.current ? { ...deviceRef.current } : null,
+    };
+    store.saveActiveSession(session);
+    setActiveSession(session);
+    setLogs(
+      store.addLog(
+        "test_session_start",
+        { id: session.id, name: session.name },
+        "web",
+      ),
+    );
+    return { ok: true, session };
+  }, []);
+
+  const stopTestSession = useCallback(() => {
+    const active = store.getActiveSession();
+    if (!active) {
+      return { ok: false, message: "Tidak ada sesi pengujian aktif." };
+    }
+    const endedAt = Date.now();
+    const rows = store
+      .getHistory()
+      .filter((row) => row.created_at >= active.started_at);
+    const report = buildReport(rows, {
+      rangeKey: "all",
+      alerts: store.getAlerts(),
+      latencies: store.getLatencies(),
+    });
+    const session = {
+      ...active,
+      ended_at: endedAt,
+      duration_ms: endedAt - active.started_at,
+      summary: {
+        samples: report.rows.length,
+        completeness: report.quality.completeness,
+        tempAvg: report.temp.avg,
+        tempMin: report.temp.min,
+        tempMax: report.temp.max,
+        humAvg: report.hum.avg,
+        humMin: report.hum.min,
+        humMax: report.hum.max,
+        fanOnPct: report.fan.fanOnPct,
+        autoPct: report.fan.autoPct,
+        sensorErrors: report.sensorErrors,
+        alertCount: report.alertInfo.total,
+        latencyAvg: report.latency.avg,
+      },
+    };
+    const list = store.addTestSession(session);
+    store.clearActiveSession();
+    setTestSessions(list);
+    setActiveSession(null);
+    setLogs(
+      store.addLog(
+        "test_session_stop",
+        { id: session.id, name: session.name, samples: report.rows.length },
+        "web",
+      ),
+    );
+    return { ok: true, session };
+  }, []);
+
+  const deleteTestSession = useCallback((id) => {
+    const list = store.deleteTestSession(id);
+    setTestSessions(list);
+    return list;
+  }, []);
+
+  const clearTestSessions = useCallback(() => {
+    const list = store.clearTestSessions();
+    setTestSessions(list);
+    return list;
+  }, []);
 
   const updateSettings = useCallback(
     (patch) => {
@@ -403,7 +752,22 @@ export function CoopProvider({ children }) {
       schedules,
       settings,
       simulation: !!settings.simulation,
+      latencies,
+      latencyTest,
+      latencyTests,
+      testSessions,
+      activeSession,
+      refreshPending,
+      lastRefreshAt,
       sendCommand,
+      requestRefresh,
+      runLatencyTest,
+      clearLatencies,
+      clearLatencyTests,
+      startTestSession,
+      stopTestSession,
+      deleteTestSession,
+      clearTestSessions,
       updateSettings,
       setSimulation,
       addSchedule,
@@ -423,7 +787,22 @@ export function CoopProvider({ children }) {
       logs,
       schedules,
       settings,
+      latencies,
+      latencyTest,
+      latencyTests,
+      testSessions,
+      activeSession,
+      refreshPending,
+      lastRefreshAt,
       sendCommand,
+      requestRefresh,
+      runLatencyTest,
+      clearLatencies,
+      clearLatencyTests,
+      startTestSession,
+      stopTestSession,
+      deleteTestSession,
+      clearTestSessions,
       updateSettings,
       setSimulation,
       addSchedule,

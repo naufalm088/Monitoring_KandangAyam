@@ -1,28 +1,83 @@
 import { useState } from "react";
 import { useCoop } from "../context/useCoop";
+import { useToast } from "../components/toastContext";
+import ExportButtons from "../components/ExportButtons";
+import Icon from "../components/Icon";
+import {
+  ALERT_HEADERS,
+  alertRows,
+  downloadCsv,
+  downloadPdf,
+  makeFilename,
+} from "../lib/export";
 
 export default function Alert() {
   const {
     alerts,
+    device,
     settings,
     updateSettings,
     markAlertRead,
     markAllAlertsRead,
     clearAlerts,
   } = useCoop();
+  const { toast } = useToast();
   const [form, setForm] = useState(settings);
-  const [msg, setMsg] = useState("");
 
-  function save(e) {
-    e.preventDefault();
+  function save(event) {
+    event.preventDefault();
     updateSettings({
       tempHigh: Number(form.tempHigh),
       humHigh: Number(form.humHigh),
       humLow: Number(form.humLow),
       alertsEnabled: !!form.alertsEnabled,
     });
-    setMsg("Pengaturan alert disimpan.");
-    setTimeout(() => setMsg(""), 2000);
+    toast("Pengaturan alert disimpan.", "success");
+  }
+
+  function exportCsv() {
+    if (!alerts.length) return false;
+    return downloadCsv({
+      filename: makeFilename("alert", "csv", device?.device_id),
+      headers: ALERT_HEADERS,
+      rows: alertRows(alerts),
+    });
+  }
+
+  async function exportPdf() {
+    if (!alerts.length) return false;
+    return downloadPdf({
+      filename: makeFilename("alert", "pdf", device?.device_id),
+      title: "Laporan Alert Kandang Ayam",
+      subtitle: `${device?.device_id || "kandang-01"} - dibuat ${new Date().toLocaleString("id-ID")}`,
+      summary: [
+        ["Total alert", String(alerts.length)],
+        ["Belum dibaca", String(alerts.filter((item) => !item.read).length)],
+      ],
+      sections: [
+        {
+          title: "Daftar Alert",
+          headers: ALERT_HEADERS,
+          rows: alertRows(alerts).slice(-500),
+        },
+      ],
+    });
+  }
+
+  function handleClear() {
+    if (!window.confirm("Hapus semua alert di browser ini?")) return;
+    clearAlerts();
+    toast("Semua alert dihapus.", "success");
+  }
+
+  function handleMarkAll() {
+    markAllAlertsRead();
+    toast("Semua alert ditandai sudah dibaca.", "success");
+  }
+
+  function handleMarkOne(id) {
+    markAlertRead(id);
+    toast("Alert ditandai sudah dibaca.", "success");
   }
 
   return (
@@ -34,6 +89,13 @@ export default function Alert() {
           Alert suhu tinggi, kelembapan di luar batas, sensor error, dan device
           offline disimpan di browser ini.
         </p>
+        <div className="actions">
+          <ExportButtons
+            onCsv={exportCsv}
+            onPdf={exportPdf}
+            disabled={alerts.length === 0}
+          />
+        </div>
       </section>
 
       <section className="grid2">
@@ -45,8 +107,8 @@ export default function Alert() {
               type="number"
               step="0.1"
               value={form.tempHigh}
-              onChange={(e) =>
-                setForm({ ...form, tempHigh: e.target.value })
+              onChange={(event) =>
+                setForm({ ...form, tempHigh: event.target.value })
               }
             />
           </label>
@@ -56,8 +118,8 @@ export default function Alert() {
               type="number"
               step="0.1"
               value={form.humHigh}
-              onChange={(e) =>
-                setForm({ ...form, humHigh: e.target.value })
+              onChange={(event) =>
+                setForm({ ...form, humHigh: event.target.value })
               }
             />
           </label>
@@ -67,31 +129,34 @@ export default function Alert() {
               type="number"
               step="0.1"
               value={form.humLow}
-              onChange={(e) => setForm({ ...form, humLow: e.target.value })}
+              onChange={(event) =>
+                setForm({ ...form, humLow: event.target.value })
+              }
             />
           </label>
           <label className="check-row">
             <input
               type="checkbox"
               checked={!!form.alertsEnabled}
-              onChange={(e) =>
-                setForm({ ...form, alertsEnabled: e.target.checked })
+              onChange={(event) =>
+                setForm({ ...form, alertsEnabled: event.target.checked })
               }
             />
             Aktifkan alert
           </label>
           <div className="actions">
             <button className="btn primary" type="submit">
+              <Icon name="check" size={16} />
               Simpan Ambang
             </button>
-            {msg && <span className="muted small">{msg}</span>}
           </div>
         </form>
 
         <div className="card">
           <div className="section-head">
             <p className="label">Ringkasan</p>
-            <button className="btn" onClick={markAllAlertsRead}>
+            <button type="button" className="btn" onClick={handleMarkAll}>
+              <Icon name="check" size={16} />
               Tandai Semua Dibaca
             </button>
           </div>
@@ -102,11 +167,12 @@ export default function Alert() {
             </div>
             <div>
               <span className="muted small">Belum dibaca</span>
-              <strong>{alerts.filter((a) => !a.read).length}</strong>
+              <strong>{alerts.filter((item) => !item.read).length}</strong>
             </div>
           </div>
           <div className="actions">
-            <button className="btn off" onClick={clearAlerts}>
+            <button type="button" className="btn off" onClick={handleClear}>
+              <Icon name="trash" size={16} />
               Hapus Semua Alert
             </button>
           </div>
@@ -119,23 +185,28 @@ export default function Alert() {
       <section className="card">
         <p className="label">Daftar Alert</p>
         <div className="list">
-          {alerts.map((a) => (
-            <div key={a.id} className="list-item">
+          {alerts.map((item) => (
+            <div key={item.id} className="list-item">
               <div>
                 <div className="pill-row">
-                  <span className={`badge ${a.read ? "" : "warn"}`}>
-                    {a.type}
+                  <span className={`badge ${item.read ? "" : "warn"}`}>
+                    {item.type}
                   </span>
-                  {!a.read && <span className="badge danger">baru</span>}
+                  {!item.read && <span className="badge danger">baru</span>}
                 </div>
-                <p>{a.message}</p>
+                <p>{item.message}</p>
                 <p className="muted small">
-                  {new Date(a.created_at).toLocaleString("id-ID")}
-                  {a.value != null ? ` • nilai: ${a.value}` : ""}
+                  {new Date(item.created_at).toLocaleString("id-ID")}
+                  {item.value != null ? ` - nilai: ${item.value}` : ""}
                 </p>
               </div>
-              {!a.read && (
-                <button className="btn" onClick={() => markAlertRead(a.id)}>
+              {!item.read && (
+                <button
+                  type="button"
+                  className="btn"
+                  onClick={() => handleMarkOne(item.id)}
+                >
+                  <Icon name="check" size={15} />
                   Tandai baca
                 </button>
               )}

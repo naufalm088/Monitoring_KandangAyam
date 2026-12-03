@@ -1,13 +1,21 @@
 import { useMemo, useState } from "react";
+import { Link } from "react-router-dom";
 import {
+  CartesianGrid,
+  Legend,
   Line,
   LineChart,
+  ReferenceLine,
   ResponsiveContainer,
   Tooltip,
   XAxis,
   YAxis,
 } from "recharts";
 import { useCoop } from "../context/useCoop";
+import { useToast } from "../components/toastContext";
+import RefreshButton from "../components/RefreshButton";
+import Icon from "../components/Icon";
+import { downsample, filterRowsByRange, timeLabel } from "../lib/metrics";
 
 function fmtTime(ts) {
   if (!ts) return "--";
@@ -24,25 +32,27 @@ export default function Dashboard() {
     setSimulation,
     sendCommand,
   } = useCoop();
-  const [error, setError] = useState("");
+  const { toast } = useToast();
+  const [busy, setBusy] = useState("");
 
-  function command(body) {
-    setError("");
+  function command(body, key) {
+    if (busy) return;
+    setBusy(key);
     const ok = sendCommand(body);
     if (!ok) {
-      setError("Perintah gagal: MQTT belum terhubung. Coba lagi sebentar.");
+      toast("Perintah gagal: MQTT belum terhubung.", "error");
+    } else {
+      toast("Perintah dikirim ke ESP32.", "success");
     }
+    setTimeout(() => setBusy(""), 1000);
   }
 
   const chart = useMemo(
     () =>
-      history.slice(-60).map((r) => ({
-        time: new Date(r.created_at).toLocaleTimeString("id-ID", {
-          hour: "2-digit",
-          minute: "2-digit",
-        }),
-        suhu: r.temperature,
-        hum: r.humidity,
+      downsample(filterRowsByRange(history, "6h"), 180).map((row) => ({
+        time: timeLabel(row.created_at),
+        suhu: row.temperature,
+        hum: row.humidity,
       })),
     [history],
   );
@@ -53,12 +63,14 @@ export default function Dashboard() {
   const temp = device?.temperature;
   const hum = device?.humidity;
   const mqttOk = mqttStatus === "connected";
+  const tempOn = device?.temp_on ?? settings.tempOn;
+  const tempOff = device?.temp_off ?? settings.tempOff;
 
   return (
     <div className="stack">
       {simulation && (
         <div className="sim-banner">
-          Mode simulasi aktif — data suhu/kelembapan palsu, perintah tidak
+          Mode simulasi aktif - data suhu/kelembapan palsu, perintah tidak
           dikirim ke perangkat.
         </div>
       )}
@@ -73,37 +85,59 @@ export default function Dashboard() {
           <div className="pill-row">
             <div className="status-pill">
               <span className={online ? "dot online" : "dot"} />
+              <Icon name="wifi" size={15} />
               {online ? "ESP32 Online" : "ESP32 Offline"}
             </div>
             <div className="status-pill">
               <span className={mqttOk ? "dot online" : "dot"} />
+              <Icon name="activity" size={15} />
               {mqttOk ? "MQTT Browser Terhubung" : "MQTT Browser Terputus"}
             </div>
+          </div>
+          <div className="actions">
+            <RefreshButton label />
+            <Link className="btn" to="/kinerja">
+              <Icon name="activity" size={17} />
+              Lihat Kinerja
+            </Link>
           </div>
           <label className="check-row sim-toggle">
             <input
               type="checkbox"
               checked={simulation}
-              onChange={(e) => setSimulation(e.target.checked)}
+              onChange={(event) => {
+                setSimulation(event.target.checked);
+                toast(
+                  event.target.checked
+                    ? "Mode simulasi aktif."
+                    : "Mode simulasi nonaktif.",
+                  "info",
+                );
+              }}
             />
             Mode simulasi (tanpa hardware)
           </label>
         </div>
 
         <div className="card stat-card">
-          <p className="label">Suhu</p>
+          <p className="label">
+            <Icon name="thermometer" size={16} />
+            Suhu
+          </p>
           <div className="value">
             {temp == null ? "--" : Number(temp).toFixed(1)}
             <span className="unit">°C</span>
           </div>
           <p className="muted small">
-            Auto ON {device?.temp_on ?? settings.tempOn}°C / OFF{" "}
-            {device?.temp_off ?? settings.tempOff}°C
+            Auto ON {tempOn}°C / OFF {tempOff}°C
           </p>
         </div>
 
         <div className="card stat-card">
-          <p className="label">Kelembapan</p>
+          <p className="label">
+            <Icon name="droplets" size={16} />
+            Kelembapan
+          </p>
           <div className="value">
             {hum == null ? "--" : Number(hum).toFixed(1)}
             <span className="unit">%</span>
@@ -118,6 +152,7 @@ export default function Dashboard() {
         <div className="card">
           <p className="label">Kontrol Kipas</p>
           <div className="fan-status">
+            <Icon name="fan" size={18} />
             <span className={fanOn ? "dot online" : "dot"} />
             <strong>{fanOn ? "KIPAS MENYALA" : "KIPAS MATI"}</strong>
           </div>
@@ -126,31 +161,45 @@ export default function Dashboard() {
           </p>
           <div className="actions">
             <button
+              type="button"
               className={autoMode ? "btn selected" : "btn"}
-              onClick={() => command({ mode: "auto" })}
+              onClick={() => command({ mode: "auto" }, "auto")}
+              disabled={!!busy}
+              aria-busy={busy === "auto"}
             >
+              <Icon name="activity" size={16} />
               Mode Otomatis
             </button>
             <button
+              type="button"
               className={!autoMode ? "btn selected" : "btn"}
-              onClick={() => command({ mode: "manual" })}
+              onClick={() => command({ mode: "manual" }, "manual")}
+              disabled={!!busy}
+              aria-busy={busy === "manual"}
             >
+              <Icon name="settings" size={16} />
               Mode Manual
             </button>
           </div>
           <div className="actions">
             <button
+              type="button"
               className="btn on"
-              disabled={autoMode}
-              onClick={() => command({ mode: "manual", fan: "on" })}
+              disabled={autoMode || !!busy}
+              onClick={() => command({ mode: "manual", fan: "on" }, "on")}
+              aria-busy={busy === "on"}
             >
+              <Icon name="fan" size={16} />
               Nyalakan
             </button>
             <button
+              type="button"
               className="btn off"
-              disabled={autoMode}
-              onClick={() => command({ mode: "manual", fan: "off" })}
+              disabled={autoMode || !!busy}
+              onClick={() => command({ mode: "manual", fan: "off" }, "off")}
+              aria-busy={busy === "off"}
             >
+              <Icon name="stop" size={16} />
               Matikan
             </button>
           </div>
@@ -159,7 +208,6 @@ export default function Dashboard() {
               Tombol ON/OFF dinonaktifkan saat mode otomatis.
             </p>
           )}
-          {error && <p className="error">{error}</p>}
         </div>
 
         <div className="card">
@@ -189,34 +237,78 @@ export default function Dashboard() {
         <div className="section-head">
           <p className="label">Tren 6 Jam Terakhir</p>
           <span className="muted small">
-            Sumber: riwayat lokal browser (sampel 1 menit)
+            Sampel 10 detik, ditampilkan maksimal 180 titik
           </span>
         </div>
-        <div style={{ width: "100%", height: 280 }}>
-          <ResponsiveContainer>
-            <LineChart data={chart}>
-              <XAxis dataKey="time" stroke="#7e93ad" fontSize={12} />
-              <YAxis stroke="#7e93ad" fontSize={12} />
-              <Tooltip />
-              <Line
-                type="monotone"
-                dataKey="suhu"
-                stroke="#68a7ff"
-                strokeWidth={2.5}
-                dot={false}
-                name="Suhu °C"
-              />
-              <Line
-                type="monotone"
-                dataKey="hum"
-                stroke="#42d392"
-                strokeWidth={2.5}
-                dot={false}
-                name="Kelembapan %"
-              />
-            </LineChart>
-          </ResponsiveContainer>
-        </div>
+        {chart.length === 0 ? (
+          <div className="empty">
+            Belum ada data history. Pastikan ESP32 online atau aktifkan mode
+            simulasi.
+          </div>
+        ) : (
+          <div style={{ width: "100%", height: 300 }}>
+            <ResponsiveContainer>
+              <LineChart data={chart}>
+                <CartesianGrid strokeDasharray="3 3" stroke="#24324a" />
+                <XAxis dataKey="time" stroke="#7e93ad" fontSize={12} />
+                <YAxis
+                  yAxisId="left"
+                  stroke="#7e93ad"
+                  fontSize={12}
+                  domain={["auto", "auto"]}
+                />
+                <YAxis
+                  yAxisId="right"
+                  orientation="right"
+                  stroke="#7e93ad"
+                  fontSize={12}
+                  domain={["auto", "auto"]}
+                />
+                <Tooltip
+                  contentStyle={{
+                    background: "#0d1727",
+                    border: "1px solid #263a56",
+                    borderRadius: 10,
+                    color: "#eff5ff",
+                  }}
+                />
+                <Legend />
+                <ReferenceLine
+                  y={Number(tempOn)}
+                  yAxisId="left"
+                  stroke="#ffb454"
+                  strokeDasharray="4 4"
+                  label={{ value: "ON", fill: "#ffb454", fontSize: 10 }}
+                />
+                <ReferenceLine
+                  y={Number(tempOff)}
+                  yAxisId="left"
+                  stroke="#42d392"
+                  strokeDasharray="4 4"
+                  label={{ value: "OFF", fill: "#42d392", fontSize: 10 }}
+                />
+                <Line
+                  type="monotone"
+                  dataKey="suhu"
+                  yAxisId="left"
+                  stroke="#68a7ff"
+                  strokeWidth={2.5}
+                  dot={false}
+                  name="Suhu °C"
+                />
+                <Line
+                  type="monotone"
+                  dataKey="hum"
+                  yAxisId="right"
+                  stroke="#42d392"
+                  strokeWidth={2.5}
+                  dot={false}
+                  name="Kelembapan %"
+                />
+              </LineChart>
+            </ResponsiveContainer>
+          </div>
+        )}
       </section>
     </div>
   );

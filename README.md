@@ -8,10 +8,15 @@ relay, dan terhubung ke dashboard web melalui MQTT publik EMQX.
 - Monitoring suhu dan kelembapan realtime.
 - Kontrol kipas ON/OFF dari jarak jauh (mode Manual).
 - Mode Otomatis dengan histeresis suhu (default 35°C ON / 33°C OFF).
-- Dashboard web React: Dashboard, Riwayat, Alert, Jadwal, Log, Pengaturan.
-- Riwayat/alert/jadwal/log disimpan di `localStorage` browser.
+- Dashboard web React: Dashboard, Riwayat, Kinerja, Alert, Jadwal, Log, Pengaturan.
+- Tombol refresh status perangkat (request MQTT + acknowledgment `requestId`).
+- Halaman Kinerja: metrik reliabilitas, statistik kipas, chart, sesi uji, dan
+  tes latensi/rintangan paket.
+- Ekspor data ke CSV dan PDF (jsPDF + autotable).
+- Riwayat/alert/jadwal/log disimpan di `localStorage` browser; sampel telemetry
+  disimpan tiap 10 detik, maksimal 5000 titik (sekitar 14 jam terakhir).
 - Mode simulasi untuk demo tanpa hardware.
-- Web dashboard lokal ESP32 sebagai cadangan (akses via IP perangkat).
+- Web dashboard lokal ESP32 sebagai cadangan (akses via IP perangkat), tanpa emoji.
 
 ## Arsitektur
 
@@ -65,6 +70,10 @@ Web React (Vercel) ── WSS 8084/mqtt
 Untuk upload cepat dengan kredensial asli dari perangkat ini, gunakan file lokal
 `upload_esp32/kandangayam_upload/kandangayam_upload.ino` (tidak di-commit).
 
+> **Penting:** fitur refresh dan tes latensi di web membutuhkan firmware terbaru
+> yang mendukung `{ "request": "status" }` dan mengembalikan `requestId` pada
+> telemetry. Upload ulang firmware setelah memperbarui web.
+
 ## Web — Lokal & Vercel
 
 ```bash
@@ -106,9 +115,12 @@ Tombol ON/OFF dinonaktifkan saat mode Otomatis. Ubah ke Manual terlebih dahulu.
 
 | Topik | Arah | Isi |
 | --- | --- | --- |
-| `coop/kandang-01/telemetry` | ESP32 → web | suhu, kelembapan, status kipas/mode |
+| `coop/kandang-01/telemetry` | ESP32 → web | suhu, kelembapan, status kipas/mode, `requestId` (ack) |
 | `coop/kandang-01/status` | ESP32 → web | status online (retained + LWT) |
-| `coop/kandang-01/command` | web → ESP32 | `{mode, fan, tempOn, tempOff}` |
+| `coop/kandang-01/command` | web → ESP32 | `{mode, fan, tempOn, tempOff, request}` + `requestId` |
+
+Permintaan `{ "request": "status" }` memaksa ESP32 mengirim telemetry segera dan
+mengembalikan `requestId` yang sama satu kali sebagai acknowledgment.
 
 ## Catatan Keamanan
 

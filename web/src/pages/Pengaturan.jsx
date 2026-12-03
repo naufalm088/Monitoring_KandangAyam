@@ -1,5 +1,8 @@
 import { useState } from "react";
+import { Link } from "react-router-dom";
 import { useCoop } from "../context/useCoop";
+import { useToast } from "../components/toastContext";
+import Icon from "../components/Icon";
 
 export default function Pengaturan() {
   const {
@@ -10,11 +13,11 @@ export default function Pengaturan() {
     setSimulation,
     mqttStatus,
   } = useCoop();
+  const { toast } = useToast();
   const [form, setForm] = useState(settings);
-  const [msg, setMsg] = useState("");
 
-  function save(e) {
-    e.preventDefault();
+  function save(event) {
+    event.preventDefault();
     updateSettings({
       tempHigh: Number(form.tempHigh),
       humHigh: Number(form.humHigh),
@@ -23,8 +26,7 @@ export default function Pengaturan() {
       tempOff: Number(form.tempOff),
       alertsEnabled: !!form.alertsEnabled,
     });
-    setMsg("Pengaturan tersimpan dan ambang dikirim ke ESP32.");
-    setTimeout(() => setMsg(""), 2500);
+    toast("Pengaturan tersimpan dan ambang dikirim ke ESP32.", "success");
   }
 
   return (
@@ -37,6 +39,12 @@ export default function Pengaturan() {
           ESP32 dan disimpan di perangkat, sehingga tetap berlaku saat web
           offline.
         </p>
+        <div className="actions">
+          <Link className="btn" to="/kinerja">
+            <Icon name="activity" size={17} />
+            Buka Halaman Kinerja
+          </Link>
+        </div>
       </section>
 
       <section className="grid2">
@@ -71,10 +79,22 @@ export default function Pengaturan() {
             <input
               type="checkbox"
               checked={simulation}
-              onChange={(e) => setSimulation(e.target.checked)}
+              onChange={(event) => {
+                setSimulation(event.target.checked);
+                toast(
+                  event.target.checked
+                    ? "Mode simulasi aktif."
+                    : "Mode simulasi nonaktif.",
+                  "info",
+                );
+              }}
             />
             Mode simulasi (tanpa hardware)
           </label>
+          <p className="muted small">
+            Tombol refresh dan tes latensi memerlukan firmware terbaru yang
+            mendukung perintah status.
+          </p>
         </div>
 
         <form className="card stack" onSubmit={save}>
@@ -85,8 +105,8 @@ export default function Pengaturan() {
               type="number"
               step="0.1"
               value={form.tempHigh}
-              onChange={(e) =>
-                setForm({ ...form, tempHigh: e.target.value })
+              onChange={(event) =>
+                setForm({ ...form, tempHigh: event.target.value })
               }
             />
           </label>
@@ -96,8 +116,8 @@ export default function Pengaturan() {
               type="number"
               step="0.1"
               value={form.humHigh}
-              onChange={(e) =>
-                setForm({ ...form, humHigh: e.target.value })
+              onChange={(event) =>
+                setForm({ ...form, humHigh: event.target.value })
               }
             />
           </label>
@@ -107,7 +127,9 @@ export default function Pengaturan() {
               type="number"
               step="0.1"
               value={form.humLow}
-              onChange={(e) => setForm({ ...form, humLow: e.target.value })}
+              onChange={(event) =>
+                setForm({ ...form, humLow: event.target.value })
+              }
             />
           </label>
 
@@ -120,7 +142,9 @@ export default function Pengaturan() {
               type="number"
               step="0.1"
               value={form.tempOn}
-              onChange={(e) => setForm({ ...form, tempOn: e.target.value })}
+              onChange={(event) =>
+                setForm({ ...form, tempOn: event.target.value })
+              }
             />
           </label>
           <label className="field">
@@ -129,7 +153,9 @@ export default function Pengaturan() {
               type="number"
               step="0.1"
               value={form.tempOff}
-              onChange={(e) => setForm({ ...form, tempOff: e.target.value })}
+              onChange={(event) =>
+                setForm({ ...form, tempOff: event.target.value })
+              }
             />
           </label>
 
@@ -137,8 +163,8 @@ export default function Pengaturan() {
             <input
               type="checkbox"
               checked={!!form.alertsEnabled}
-              onChange={(e) =>
-                setForm({ ...form, alertsEnabled: e.target.checked })
+              onChange={(event) =>
+                setForm({ ...form, alertsEnabled: event.target.checked })
               }
             />
             Aktifkan alert
@@ -146,9 +172,9 @@ export default function Pengaturan() {
 
           <div className="actions">
             <button className="btn primary" type="submit">
+              <Icon name="check" size={16} />
               Simpan
             </button>
-            {msg && <span className="muted small">{msg}</span>}
           </div>
         </form>
       </section>

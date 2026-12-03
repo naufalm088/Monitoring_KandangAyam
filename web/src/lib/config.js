@@ -12,3 +12,7 @@ export const TOPICS = {
   status: `${TOPIC_BASE}/status`,
   command: `${TOPIC_BASE}/command`,
 };
+
+export const HISTORY_INTERVAL_MS = 10000;
+export const REFRESH_TIMEOUT_MS = 5000;
+export const COMMAND_ACK_TIMEOUT_MS = 15000;

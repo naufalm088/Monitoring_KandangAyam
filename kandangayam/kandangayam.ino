@@ -25,6 +25,7 @@ bool sensorOk = false;
 bool webStarted = false;
 float tempOn = TEMP_ON_DEFAULT;
 float tempOff = TEMP_OFF_DEFAULT;
+String pendingRequestId = "";
 
 unsigned long lastSensorRead = 0;
 unsigned long lastTelemetry = 0;
@@ -207,6 +208,10 @@ void publishTelemetry(bool force) {
   doc["ip"] = WiFi.localIP().toString();
   doc["rssi"] = WiFi.RSSI();
   doc["uptimeMs"] = (long)millis();
+  if (pendingRequestId.length() > 0) {
+    doc["requestId"] = pendingRequestId;
+    pendingRequestId = "";
+  }
 
   char buf[512];
   size_t n = serializeJson(doc, buf);
@@ -260,11 +265,21 @@ void handleCommand(JsonDocument& doc) {
     Serial.printf("[AMBANG] ON >= %.1f C | OFF <= %.1f C\n", tempOn, tempOff);
   }
 
+  const char* requestId = doc["requestId"] | "";
+  const char* request = doc["request"] | "";
+  bool requestStatus = strcmp(request, "status") == 0;
+
+  if (requestId[0] != '\0') {
+    pendingRequestId = String(requestId);
+  }
+
   if (changed) {
-    const char* requestId = doc["requestId"] | "";
     Serial.printf("[CMD] req=%s mode=%s fanOn=%d auto=%d tempOn=%.1f tempOff=%.1f\n",
                   requestId, autoMode ? "auto" : "manual", fanOn, autoMode, tempOn, tempOff);
     updateAutomaticMode();
+  }
+
+  if (changed || requestStatus || pendingRequestId.length() > 0) {
     publishTelemetry(true);
   }
 }
@@ -410,7 +425,7 @@ footer {text-align:center;color:var(--muted);font-size:12px;margin:20px 0}
 <div class="container">
   <header>
     <div class="brand">
-      <div class="logo">🐔</div>
+      <div class="logo">KA</div>
       <div><h1>Kandang Ayam IoT</h1><div class="subtitle">SISTEM MONITORING &amp; PENGENDALIAN</div></div>
     </div>
     <div class="connection"><span id="dot" class="dot"></span><span id="connection">Menghubungkan...</span></div>
@@ -423,21 +438,21 @@ footer {text-align:center;color:var(--muted);font-size:12px;margin:20px 0}
 
   <div class="grid">
     <section class="card">
-      <h3 class="card-title">🌡️ SUHU KANDANG</h3>
+      <h3 class="card-title">SUHU KANDANG</h3>
       <div class="value"><span id="temp">--</span> <span class="unit">°C</span></div>
       <div class="small" id="tempNote">Menunggu data sensor</div>
       <div class="bar"><div class="fill" id="tempBar"></div></div>
     </section>
 
     <section class="card">
-      <h3 class="card-title">💧 KELEMBAPAN UDARA</h3>
+      <h3 class="card-title">KELEMBAPAN UDARA</h3>
       <div class="value"><span id="hum">--</span> <span class="unit">%</span></div>
       <div class="small">Data sensor DHT11</div>
       <div class="bar"><div class="fill" id="humBar"></div></div>
     </section>
 
     <section class="card control">
-      <h3 class="card-title">⚙️ PENGATURAN KIPAS</h3>
+      <h3 class="card-title">PENGATURAN KIPAS</h3>
 
       <div class="section-label">1. PILIH MODE PENGOPERASIAN</div>
       <div class="mode-row">

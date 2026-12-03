@@ -1,17 +1,25 @@
 import { Navigate, NavLink, Outlet } from "react-router-dom";
 import { useCoop } from "./context/useCoop";
+import Icon from "./components/Icon";
+import RefreshButton from "./components/RefreshButton";
 
 const navItems = [
-  { to: "/", label: "Dashboard", icon: "🏠" },
-  { to: "/riwayat", label: "Riwayat", icon: "📈" },
-  { to: "/alert", label: "Alert", icon: "🚨" },
-  { to: "/jadwal", label: "Jadwal", icon: "🗓️" },
-  { to: "/log", label: "Log", icon: "📋" },
-  { to: "/pengaturan", label: "Pengaturan", icon: "⚙️" },
+  { to: "/", label: "Dashboard", icon: "home" },
+  { to: "/riwayat", label: "Riwayat", icon: "chart" },
+  { to: "/kinerja", label: "Kinerja", icon: "activity" },
+  { to: "/alert", label: "Alert", icon: "bell" },
+  { to: "/jadwal", label: "Jadwal", icon: "calendar" },
+  { to: "/log", label: "Log", icon: "list" },
+  { to: "/pengaturan", label: "Pengaturan", icon: "settings" },
 ];
 
+function lastUpdateText(ts) {
+  if (!ts) return "Belum ada data";
+  return `Update ${new Date(ts).toLocaleTimeString("id-ID")}`;
+}
+
 export default function Layout() {
-  const { mqttStatus, device } = useCoop();
+  const { mqttStatus, device, lastRefreshAt } = useCoop();
   const online = !!device?.online;
   const mqttOk = mqttStatus === "connected";
 
@@ -19,7 +27,9 @@ export default function Layout() {
     <div className="app-shell">
       <aside className="sidebar">
         <div className="brand">
-          <div className="logo">🐔</div>
+          <div className="logo">
+            <Icon name="fan" size={25} />
+          </div>
           <div>
             <h1>Kandang Ayam</h1>
             <p className="subtitle">Monitoring &amp; Pengendalian</p>
@@ -35,12 +45,14 @@ export default function Layout() {
                 isActive ? "side-link active" : "side-link"
               }
             >
-              <span>{item.icon}</span>
+              <span className="side-icon">
+                <Icon name={item.icon} size={20} />
+              </span>
               <span>{item.label}</span>
             </NavLink>
           ))}
         </nav>
-        <div className="side-note">MQTT publik • Web online</div>
+        <div className="side-note">MQTT publik - Web online</div>
       </aside>
 
       <div className="main-wrap">
@@ -49,15 +61,21 @@ export default function Layout() {
             <p className="eyebrow">Sistem Monitoring Kandang Ayam</p>
             <h2 className="top-title">Suhu, Kelembapan &amp; Kontrol Kipas</h2>
           </div>
-          <div className="top-status">
-            <span className={online ? "status-pill ok" : "status-pill"}>
-              <span className={online ? "dot online" : "dot"} />
-              {online ? "ESP32 Online" : "ESP32 Offline"}
-            </span>
-            <span className={mqttOk ? "status-pill ok" : "status-pill"}>
-              <span className={mqttOk ? "dot online" : "dot"} />
-              {mqttOk ? "MQTT Terhubung" : "MQTT Terputus"}
-            </span>
+          <div className="top-actions">
+            <div className="top-status">
+              <span className={online ? "status-pill ok" : "status-pill"}>
+                <span className={online ? "dot online" : "dot"} />
+                {online ? "ESP32 Online" : "ESP32 Offline"}
+              </span>
+              <span className={mqttOk ? "status-pill ok" : "status-pill"}>
+                <span className={mqttOk ? "dot online" : "dot"} />
+                {mqttOk ? "MQTT Terhubung" : "MQTT Terputus"}
+              </span>
+            </div>
+            <div className="top-refresh">
+              <RefreshButton />
+              <span className="last-update">{lastUpdateText(lastRefreshAt)}</span>
+            </div>
           </div>
         </header>
         <main className="page">
@@ -75,7 +93,9 @@ export default function Layout() {
               isActive ? "nav-link active" : "nav-link"
             }
           >
-            <span className="nav-icon">{item.icon}</span>
+            <span className="nav-icon">
+              <Icon name={item.icon} size={18} />
+            </span>
             <span>{item.label}</span>
           </NavLink>
         ))}
