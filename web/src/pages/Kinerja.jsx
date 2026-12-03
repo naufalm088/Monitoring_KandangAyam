@@ -437,7 +437,7 @@ export default function Kinerja() {
       </section>
 
       <section className="chart-grid">
-        <div className="chart-card" style={{ gridColumn: "1 / -1" }}>
+        <div className="chart-card chart-span">
           <div className="chart-head">
             <div>
               <p className="chart-title">Suhu &amp; Kelembapan</p>
@@ -805,7 +805,7 @@ export default function Kinerja() {
             Memerlukan perangkat asli, bukan mode simulasi.
           </p>
           <div className="actions">
-            <label className="field" style={{ minWidth: 130 }}>
+            <label className="field field-compact">
               Jumlah permintaan
               <select
                 value={latencyCount}
