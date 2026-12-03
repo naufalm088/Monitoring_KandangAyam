@@ -131,12 +131,12 @@ export default function Riwayat() {
       </section>
 
       <section className="metric-grid">
-        <div className="metric-card">
+        <div className="metric-card card-photo photo-bg-3">
           <p className="metric-label">Sampel</p>
           <div className="metric-value">{rows.length}</div>
           <p className="metric-meta">Data pada rentang {hours} jam</p>
         </div>
-        <div className="metric-card">
+        <div className="metric-card card-photo photo-bg-4">
           <p className="metric-label">Suhu rata-rata</p>
           <div className="metric-value">
             {temp.avg ?? "--"}

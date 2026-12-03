@@ -48,7 +48,7 @@ export default function Pengaturan() {
       </section>
 
       <section className="grid2">
-        <div className="card">
+        <div className="card card-photo photo-bg-1">
           <p className="label">Info Device</p>
           <div className="info-list">
             <div>

@@ -25,10 +25,17 @@ export default function Layout() {
 
   return (
     <div className="app-shell">
+      <div className="app-backdrop" aria-hidden="true">
+        <span className="backdrop-slide bg-1" />
+        <span className="backdrop-slide bg-2" />
+        <span className="backdrop-slide bg-3" />
+        <span className="backdrop-slide bg-4" />
+      </div>
+
       <aside className="sidebar">
         <div className="brand">
           <div className="logo">
-            <Icon name="fan" size={25} />
+            <img className="logo-img" src="/logo-192.png" alt="Logo Kandang Ayam" />
           </div>
           <div>
             <h1>Kandang Ayam</h1>
@@ -57,9 +64,16 @@ export default function Layout() {
 
       <div className="main-wrap">
         <header className="topbar">
-          <div>
-            <p className="eyebrow">Sistem Monitoring Kandang Ayam</p>
-            <h2 className="top-title">Suhu, Kelembapan &amp; Kontrol Kipas</h2>
+          <div className="top-heading">
+            <img
+              className="mobile-logo"
+              src="/logo-192.png"
+              alt="Logo Kandang Ayam"
+            />
+            <div>
+              <p className="eyebrow">Sistem Monitoring Kandang Ayam</p>
+              <h2 className="top-title">Suhu, Kelembapan &amp; Kontrol Kipas</h2>
+            </div>
           </div>
           <div className="top-actions">
             <div className="top-status">

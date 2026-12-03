@@ -119,21 +119,21 @@ export default function Dashboard() {
           </label>
         </div>
 
-        <div className="card stat-card">
+        <div className="card stat-card card-photo photo-bg-1">
           <p className="label">
             <Icon name="thermometer" size={16} />
             Suhu
           </p>
           <div className="value">
             {temp == null ? "--" : Number(temp).toFixed(1)}
-            <span className="unit">°C</span>
+            <span className="unit">A�C</span>
           </div>
           <p className="muted small">
-            Auto ON {tempOn}°C / OFF {tempOff}°C
+            Auto ON {tempOn}A�C / OFF {tempOff}A�C
           </p>
         </div>
 
-        <div className="card stat-card">
+        <div className="card stat-card card-photo photo-bg-2">
           <p className="label">
             <Icon name="droplets" size={16} />
             Kelembapan
