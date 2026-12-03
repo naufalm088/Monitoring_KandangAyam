@@ -1,0 +1,21 @@
+# ===== Firmware secrets =====
+config.h
+kandangayam/config.h
+
+# Single-file lokal dengan kredensial asli (untuk upload ke ESP32)
+upload_esp32/
+
+# ===== Web =====
+web/node_modules/
+web/dist/
+web/dist-ssr/
+web/.env
+web/.env.*
+!web/.env.example
+web/.vercel/
+web/npm-debug.log*
+
+# ===== OS / editor =====
+.DS_Store
+Thumbs.db
+*.log
