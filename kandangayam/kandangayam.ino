@@ -22,6 +22,7 @@ float humidity = NAN;
 bool fanOn = false;
 bool autoMode = false; // mulai MANUAL agar aman
 bool sensorOk = false;
+bool webStarted = false;
 float tempOn = TEMP_ON_DEFAULT;
 float tempOff = TEMP_OFF_DEFAULT;
 
@@ -476,15 +477,19 @@ setInterval(refreshStatus, 2000);
 
 // ================= WIFI & MQTT RECONNECT =================
 void ensureWifi() {
-  if (WiFi.status() == WL_CONNECTED) return;
+  if (WiFi.status() == WL_CONNECTED) {
+    lastWifiAttempt = millis();
+    return;
+  }
 
   unsigned long now = millis();
   if (now - lastWifiAttempt < WIFI_RECONNECT_MS) return;
   lastWifiAttempt = now;
 
-  Serial.printf("[WIFI] connecting to %s\n", WIFI_SSID);
-  WiFi.mode(WIFI_STA);
-  WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
+  Serial.printf("[WIFI] status=%d, reconnecting to %s\n", WiFi.status(), WIFI_SSID);
+  if (!WiFi.reconnect()) {
+    WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
+  }
 }
 
 void ensureMqtt() {
@@ -521,6 +526,23 @@ void ensureMqtt() {
   }
 }
 
+// ================= WEB SERVER =================
+void startWebIfNeeded() {
+  if (webStarted || WiFi.status() != WL_CONNECTED) return;
+
+  server.on("/", HTTP_GET, []() {
+    server.send_P(200, "text/html", PAGE);
+  });
+  server.on("/api/status", HTTP_GET, handleStatus);
+  server.on("/api/control", HTTP_POST, handleControl);
+  server.on("/api/control", HTTP_GET, handleControl);
+  server.begin();
+  webStarted = true;
+
+  Serial.print("[WEB] http://");
+  Serial.println(WiFi.localIP());
+}
+
 // ================= SETUP =================
 void setup() {
   Serial.begin(115200);
@@ -534,7 +556,11 @@ void setup() {
   autoMode = false;
 
   dht.begin();
-  ensureWifi();
+
+  WiFi.mode(WIFI_STA);
+  WiFi.setAutoReconnect(true);
+  WiFi.persistent(false);
+  WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
 
   Serial.print("[WIFI] connecting");
   unsigned long wifiStart = millis();
@@ -542,25 +568,22 @@ void setup() {
     delay(500);
     Serial.print(".");
   }
-  Serial.println();
+  Serial.printf("\n[WIFI] status=%d ip=%s\n",
+                WiFi.status(), WiFi.localIP().toString().c_str());
 
-  server.on("/", HTTP_GET, []() {
-    server.send_P(200, "text/html", PAGE);
-  });
-  server.on("/api/status", HTTP_GET, handleStatus);
-  server.on("/api/control", HTTP_POST, handleControl);
-  server.on("/api/control", HTTP_GET, handleControl);
-  server.begin();
+  startWebIfNeeded();
 
   Serial.println("[BOOT] Sistem Monitoring Kandang Ayam siap");
-  Serial.print("[WEB] http://");
-  Serial.println(WiFi.localIP());
+  if (!webStarted) {
+    Serial.println("[WIFI] belum terhubung, mencoba ulang...");
+  }
 }
 
 // ================= LOOP =================
 void loop() {
-  server.handleClient();
   ensureWifi();
+  startWebIfNeeded();
+  if (webStarted) server.handleClient();
   ensureMqtt();
   if (mqtt.connected()) mqtt.loop();
 
