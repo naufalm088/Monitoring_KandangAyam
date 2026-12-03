@@ -30,6 +30,11 @@ unsigned long lastSensorRead = 0;
 unsigned long lastTelemetry = 0;
 unsigned long lastWifiAttempt = 0;
 unsigned long lastMqttAttempt = 0;
+unsigned long lastSerialReport = 0;
+
+const unsigned long SERIAL_REPORT_MS = 10000;
+int lastWifiLogged = -1;
+int lastMqttLogged = -1;
 
 String topicOf(const char* suffix) { return String(MQTT_TOPIC_BASE) + "/" + suffix; }
 
@@ -56,12 +61,78 @@ void saveThresholds() {
   prefs.end();
 }
 
+// ================= SERIAL LOG =================
+const char* fanText() { return fanOn ? "ON" : "OFF"; }
+const char* modeText() { return autoMode ? "OTOMATIS" : "MANUAL"; }
+const char* sensorText() { return sensorOk ? "OK" : "GAGAL"; }
+
+void printBootBanner() {
+  Serial.println();
+  Serial.println("==================================================");
+  Serial.println("  SISTEM MONITORING KANDANG AYAM");
+  Serial.println("==================================================");
+  Serial.printf("  Device   : %s\n", DEVICE_ID);
+  Serial.printf("  Topik    : %s\n", MQTT_TOPIC_BASE);
+  Serial.printf("  DHT11    : GPIO %d\n", DHT_PIN);
+  Serial.printf("  Relay    : GPIO %d (%s)\n", RELAY_PIN,
+                RELAY_ACTIVE_LOW ? "aktif-LOW" : "aktif-HIGH");
+  Serial.printf("  Ambang   : ON >= %.1f C | OFF <= %.1f C\n", tempOn, tempOff);
+  Serial.println("==================================================");
+}
+
+void printLiveStatus() {
+  Serial.println();
+  Serial.println("--------------------------------------------------");
+
+  if (isnan(temperature)) {
+    Serial.println("[DATA] Suhu     : -- C");
+  } else {
+    Serial.printf("[DATA] Suhu     : %.1f C\n", temperature);
+  }
+
+  if (isnan(humidity)) {
+    Serial.println("[DATA] Lembap   : -- %");
+  } else {
+    Serial.printf("[DATA] Lembap   : %.1f %%\n", humidity);
+  }
+
+  int level = fanOn ? RELAY_ON : RELAY_OFF;
+  Serial.printf("[DATA] Kipas    : %s (GPIO%d=%s)\n",
+                fanText(), RELAY_PIN, level == LOW ? "LOW" : "HIGH");
+  Serial.printf("[DATA] Mode     : %s\n", modeText());
+  Serial.printf("[DATA] Ambang   : ON >= %.1f C | OFF <= %.1f C\n", tempOn, tempOff);
+  Serial.printf("[DATA] Sensor   : %s\n", sensorText());
+
+  if (WiFi.status() == WL_CONNECTED) {
+    Serial.printf("[DATA] WiFi     : OK | IP=%s | RSSI=%d dBm\n",
+                  WiFi.localIP().toString().c_str(), WiFi.RSSI());
+  } else {
+    Serial.printf("[DATA] WiFi     : TERPUTUS (status=%d)\n", WiFi.status());
+  }
+
+  Serial.printf("[DATA] MQTT     : %s\n", mqtt.connected() ? "OK" : "TERPUTUS");
+  Serial.printf("[DATA] Uptime   : %lu detik\n", millis() / 1000);
+  Serial.println("--------------------------------------------------");
+}
+
 // ================= KONTROL KIPAS =================
 void setFan(bool on, const char* source) {
   if (fanOn == on) return;
   fanOn = on;
-  digitalWrite(RELAY_PIN, on ? RELAY_ON : RELAY_OFF);
-  Serial.printf("[FAN] %s source=%s\n", on ? "ON" : "OFF", source);
+
+  int level = on ? RELAY_ON : RELAY_OFF;
+  digitalWrite(RELAY_PIN, level);
+
+  char suhu[10];
+  char lembap[10];
+  if (isnan(temperature)) strcpy(suhu, "--");
+  else snprintf(suhu, sizeof(suhu), "%.1f", temperature);
+  if (isnan(humidity)) strcpy(lembap, "--");
+  else snprintf(lembap, sizeof(lembap), "%.1f", humidity);
+
+  Serial.printf("[KIPAS] %s | sumber=%s | Suhu=%s C | Lembap=%s %% | GPIO%d=%s\n",
+                on ? "ON" : "OFF", source, suhu, lembap, RELAY_PIN,
+                level == LOW ? "LOW" : "HIGH");
 }
 
 // ================= BACA SENSOR =================
@@ -69,6 +140,7 @@ void updateSensor() {
   if (millis() - lastSensorRead < SENSOR_INTERVAL_MS) return;
   lastSensorRead = millis();
 
+  bool wasOk = sensorOk;
   float t = dht.readTemperature();
   float h = dht.readHumidity();
 
@@ -76,9 +148,10 @@ void updateSensor() {
     temperature = t;
     humidity = h;
     sensorOk = true;
+    if (!wasOk) Serial.println("[SENSOR] OK kembali");
   } else {
     sensorOk = false;
-    Serial.println("[SENSOR] DHT gagal dibaca");
+    if (wasOk) Serial.println("[SENSOR] GAGAL baca DHT11! Cek wiring GPIO4 / power.");
   }
 }
 
@@ -150,9 +223,11 @@ void handleCommand(JsonDocument& doc) {
     const char* mode = doc["mode"] | "";
     if (strcmp(mode, "manual") == 0 && autoMode) {
       autoMode = false;
+      Serial.println("[MODE] MANUAL");
       changed = true;
     } else if (strcmp(mode, "auto") == 0 && !autoMode) {
       autoMode = true;
+      Serial.println("[MODE] OTOMATIS");
       changed = true;
     }
   }
@@ -180,7 +255,10 @@ void handleCommand(JsonDocument& doc) {
     }
   }
 
-  if (thresholdChanged) saveThresholds();
+  if (thresholdChanged) {
+    saveThresholds();
+    Serial.printf("[AMBANG] ON >= %.1f C | OFF <= %.1f C\n", tempOn, tempOff);
+  }
 
   if (changed) {
     const char* requestId = doc["requestId"] | "";
@@ -477,16 +555,28 @@ setInterval(refreshStatus, 2000);
 
 // ================= WIFI & MQTT RECONNECT =================
 void ensureWifi() {
-  if (WiFi.status() == WL_CONNECTED) {
+  wl_status_t st = WiFi.status();
+
+  if (st == WL_CONNECTED) {
     lastWifiAttempt = millis();
+    if (lastWifiLogged != WL_CONNECTED) {
+      Serial.printf("[WIFI] OK | IP=%s | RSSI=%d dBm\n",
+                    WiFi.localIP().toString().c_str(), WiFi.RSSI());
+    }
+    lastWifiLogged = WL_CONNECTED;
     return;
   }
+
+  if (lastWifiLogged == WL_CONNECTED) {
+    Serial.printf("[WIFI] TERPUTUS (status=%d), mencoba ulang...\n", st);
+  }
+  lastWifiLogged = st;
 
   unsigned long now = millis();
   if (now - lastWifiAttempt < WIFI_RECONNECT_MS) return;
   lastWifiAttempt = now;
 
-  Serial.printf("[WIFI] status=%d, reconnecting to %s\n", WiFi.status(), WIFI_SSID);
+  Serial.printf("[WIFI] reconnect ke %s (status=%d)\n", WIFI_SSID, st);
   if (!WiFi.reconnect()) {
     WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
   }
@@ -517,12 +607,20 @@ void ensureMqtt() {
   }
 
   if (ok) {
-    Serial.println("[MQTT] connected");
+    if (lastMqttLogged != 1) {
+      Serial.printf("[MQTT] OK | %s:%d | topik=%s\n",
+                    MQTT_HOST, MQTT_PORT, MQTT_TOPIC_BASE);
+    }
+    lastMqttLogged = 1;
     mqtt.subscribe(topicOf("command").c_str(), 1);
     publishStatus();
     publishTelemetry(true);
   } else {
-    Serial.printf("[MQTT] gagal rc=%d\n", mqtt.state());
+    int rc = mqtt.state();
+    if (lastMqttLogged != rc) {
+      Serial.printf("[MQTT] GAGAL rc=%d (broker %s:%d)\n", rc, MQTT_HOST, MQTT_PORT);
+    }
+    lastMqttLogged = rc;
   }
 }
 
@@ -549,6 +647,7 @@ void setup() {
   delay(200);
 
   loadThresholds();
+  printBootBanner();
 
   pinMode(RELAY_PIN, OUTPUT);
   digitalWrite(RELAY_PIN, RELAY_OFF);
@@ -568,15 +667,14 @@ void setup() {
     delay(500);
     Serial.print(".");
   }
-  Serial.printf("\n[WIFI] status=%d ip=%s\n",
-                WiFi.status(), WiFi.localIP().toString().c_str());
+  Serial.println();
+  if (WiFi.status() != WL_CONNECTED) {
+    Serial.printf("[WIFI] belum terhubung (status=%d), mencoba ulang...\n", WiFi.status());
+  }
 
   startWebIfNeeded();
 
   Serial.println("[BOOT] Sistem Monitoring Kandang Ayam siap");
-  if (!webStarted) {
-    Serial.println("[WIFI] belum terhubung, mencoba ulang...");
-  }
 }
 
 // ================= LOOP =================
@@ -590,4 +688,9 @@ void loop() {
   updateSensor();
   updateAutomaticMode();
   publishTelemetry(false);
+
+  if (millis() - lastSerialReport >= SERIAL_REPORT_MS) {
+    lastSerialReport = millis();
+    printLiveStatus();
+  }
 }
